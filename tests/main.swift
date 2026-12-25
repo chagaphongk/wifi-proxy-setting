@@ -80,6 +80,38 @@ expect(bothProtocols.terminalCommands(bypassEntries: ["localhost", "*.example.co
 expect(httpOnly.terminalCommands(bypassEntries: []), "export http_proxy=http://a.example:80\n", "leaves out what is not used")
 expect(bothProtocols.scriptEnvironment["WIFI_PROXY_BYPASS"], nil, "does not pass an unchanged bypass list")
 
+let office = ProxyProfile(name: "Office", settings: bothProtocols)
+let client = ProxyProfile(name: "Client", settings: httpOnly)
+var profiles = ProxyProfiles(first: office)
+profiles.remove(office.id)
+expect(profiles.all, [office], "keeps the last profile")
+profiles.add(client)
+expect(profiles.selected, office, "adding a profile does not switch to it")
+profiles.select(UUID())
+expect(profiles.selected, office, "ignores an unknown profile")
+profiles.select(client.id)
+expect(profiles.selected, client, "switches profile")
+expect((try? profiles.validatedName(" office ", forProfile: client.id)) == nil, true, "rejects a name already used")
+expect((try? profiles.validatedName("  ", forProfile: client.id)) == nil, true, "rejects an empty name")
+expect(try? profiles.validatedName(" Client ", forProfile: client.id), "Client", "accepts its own name")
+var separated = profiles
+separated.keepSeparateBypassLists(systemEntries: ["*.local"])
+expect(separated.all.map(\.settings.bypassEntries), [["*.local"], ["*.local"]], "gives each profile its own bypass list")
+var single = ProxyProfiles(first: office)
+single.keepSeparateBypassLists(systemEntries: ["*.local"])
+expect(single.selected.settings.bypassEntries, nil, "leaves a single profile on the system list")
+
+let testDefaultsName = "wifi-proxy-setting-tests-\(UUID().uuidString)"
+let testDefaults = UserDefaults(suiteName: testDefaultsName)!
+expect(ProxyProfileStore.load(from: testDefaults).selected.settings, .unconfigured, "starts unconfigured")
+testDefaults.set(Data(settingsFromVersion16.utf8), forKey: "proxySettings")
+expect(ProxyProfileStore.load(from: testDefaults).selected.settings, bothProtocols, "turns older settings into a profile")
+try ProxyProfileStore.save(profiles, to: testDefaults)
+expect(ProxyProfileStore.load(from: testDefaults), profiles, "remembers the profiles and the selection")
+testDefaults.removePersistentDomain(forName: testDefaultsName)
+profiles.remove(client.id)
+expect(profiles.selected, office, "deleting the profile in use falls back to the first")
+
 let loopbackOnly = NWParameters.tcp
 loopbackOnly.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
 let fakeProxy = try NWListener(using: loopbackOnly)

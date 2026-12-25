@@ -6,9 +6,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggleProxy), keyEquivalent: "")
     private let networkItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let profileItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var status = ProxyStatus(scriptOutput: "")
     private var proxyState = ProxyState.off
-    private var settings = ProxySettingsStore.load()
+    private var profiles = ProxyProfileStore.load()
+    private var settings: ProxySettings { profiles.selected.settings }
     private var settingsWindowController: SettingsWindowController?
     private var automaticSwitch = AutomaticSwitch()
     private var networkMoveTracker = NetworkMoveTracker()
@@ -21,12 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggleItem.target = self
         showIcon("power", on: toggleItem)
         showIcon("cable.connector", on: networkItem)
+        showIcon("rectangle.stack", on: profileItem)
         let copyCommandsItem = makeMenuItem(title: "Copy Terminal Commands", symbolName: "terminal", action: #selector(copyTerminalCommands))
         let wifiSettingsItem = makeMenuItem(title: "Wi-Fi Settings", symbolName: "wifi", action: #selector(openWifiSettings))
         let settingsItem = makeMenuItem(title: "Settings", symbolName: "gearshape", action: #selector(openSettings), keyEquivalent: ",")
         let quitItem = makeMenuItem(title: "Quit wifi-proxy-setting", symbolName: "xmark.circle", action: #selector(quit), keyEquivalent: "q")
         let menu = NSMenu()
         menu.addItem(networkItem)
+        menu.addItem(profileItem)
         menu.addItem(toggleItem)
         menu.addItem(copyCommandsItem)
         menu.addItem(wifiSettingsItem)
@@ -35,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(quitItem)
         statusItem.menu = menu
 
+        showProfileChoices()
         refresh()
         restartAutomaticSwitch()
         Timer.scheduledTimer(
@@ -164,11 +169,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let isSettingsWindowOpen = settingsWindowController?.window?.isVisible ?? false
         if !isSettingsWindowOpen {
             settingsWindowController = SettingsWindowController(
-                settings: settings,
+                profiles: profiles,
                 availableServices: availableNetworkServices(),
                 systemBypassEntries: systemBypassEntries()
-            ) { [weak self] savedSettings in
-                self?.use(savedSettings)
+            ) { [weak self] savedProfiles in
+                self?.use(savedProfiles)
             }
         }
 
@@ -177,24 +182,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindowController?.window?.makeKeyAndOrderFront(nil)
     }
 
-    private func use(_ savedSettings: ProxySettings) {
-        apply(savedSettings)
+    private func showProfileChoices() {
+        let profileMenu = NSMenu()
+        for profile in profiles.all {
+            let choiceItem = makeMenuItem(title: profile.name, symbolName: "server.rack", action: #selector(switchProfile))
+            choiceItem.representedObject = profile.id
+            choiceItem.state = profile.id == profiles.selected.id ? .on : .off
+            profileMenu.addItem(choiceItem)
+        }
+
+        profileItem.title = "Profile: \(profiles.selected.name)"
+        profileItem.submenu = profileMenu
+        profileItem.isHidden = profiles.all.count < 2
+    }
+
+    @objc private func switchProfile(_ choiceItem: NSMenuItem) {
+        guard let chosenID = choiceItem.representedObject as? UUID, chosenID != profiles.selected.id else {
+            return
+        }
+
+        settingsWindowController?.close()
+        var switchedProfiles = profiles
+        switchedProfiles.select(chosenID)
+
+        do {
+            try ProxyProfileStore.save(switchedProfiles)
+        } catch {
+            showFailure(error.localizedDescription)
+            return
+        }
+
+        use(switchedProfiles)
+    }
+
+    private func use(_ savedProfiles: ProxyProfiles) {
+        apply(savedProfiles)
+        showProfileChoices()
         networkMoveTracker = NetworkMoveTracker()
         restartAutomaticSwitch()
     }
 
-    private func apply(_ savedSettings: ProxySettings) {
+    private func apply(_ savedProfiles: ProxyProfiles) {
         refresh()
         let previousSettings = settings
         let wasProxyOn = proxyState == .on
-        settings = savedSettings
+        profiles = savedProfiles
 
         guard wasProxyOn else {
             refresh()
             return
         }
 
-        let didNetworkChange = previousSettings.networkService != savedSettings.networkService
+        let didNetworkChange = previousSettings.networkService != settings.networkService
         if didNetworkChange {
             let result = runProxyScript(.off, settings: previousSettings)
             if !result.succeeded {

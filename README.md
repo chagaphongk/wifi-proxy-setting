@@ -11,8 +11,9 @@ A macOS menu bar app that turns the web proxy on and off for the active network 
 - `Sources/BypassList.swift`: reads and checks the hosts that do not use the proxy
 - `Sources/TerminalCommands.swift`: the `export` lines that "Copy Terminal Commands" puts on the clipboard
 - `Sources/LoginItem.swift`: the "Open at login" option (macOS 13 and later)
-- `Sources/SettingsWindowController.swift`: the Settings window
-- `Sources/ProxySettings.swift`: network, host, port and protocol choice, input checks and saving. There is no default host: the first "Turn Proxy On" opens Settings.
+- `Sources/SettingsWindowController.swift`, `EndpointRow.swift`, `NetworkServicePicker.swift`: the Settings window
+- `Sources/ProxyProfiles.swift`: the list of profiles, which one is in use, and saving
+- `Sources/ProxySettings.swift`: network, host, port and protocol choice, and input checks. There is no default host: the first "Turn Proxy On" opens Settings.
 - `Resources/proxy.sh`: reads and changes the proxy with `networksetup`. The app passes the saved settings in `WIFI_PROXY_*` variables. With no network chosen, it uses the default route, then the first connected network, then Wi-Fi.
 - `build.sh`: builds an Apple silicon (arm64) app into `build/wifi-proxy-setting.app`
 
@@ -22,9 +23,15 @@ With this option on, the proxy turns on when every selected host and port accept
 
 With the network set to Automatic, the app also turns its proxy off on the network you left.
 
+## Profiles
+
+Add, rename and delete profiles in Settings. With two or more, the menu shows a Profile item to switch between them. Editing a profile does not switch to it. If the proxy is on when you switch, the new profile is applied at once.
+
+Settings saved before version 2.0 become a profile named Default.
+
 ## Bypass list
 
-Settings shows the list macOS already has. If you change it, the app writes your list to the network each time the proxy turns on. If you leave it as it is, the app does not touch it.
+Settings shows the list macOS already has. If you change it, the app writes your list to the network each time the proxy turns on. If you leave it as it is, the app does not touch it. With two or more profiles, each keeps its own list and the app always writes it.
 
 ## Test
 

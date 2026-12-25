@@ -47,7 +47,7 @@ proxy on > "$work/output"; check "leaves the bypass list alone by default" "$(gr
 
 swiftc -swift-version 5 tests/main.swift Sources/ProxySettings.swift Sources/ProxyStatus.swift \
   Sources/ProxyScript.swift Sources/AutomaticSwitch.swift Sources/ReachabilityMonitor.swift \
-  Sources/BypassList.swift Sources/TerminalCommands.swift Sources/ProxyTester.swift -o "$work/unit" || exit 1
+  Sources/BypassList.swift Sources/ProxyProfiles.swift Sources/TerminalCommands.swift Sources/ProxyTester.swift -o "$work/unit" || exit 1
 "$work/unit" || failures=$((failures + 1))
 
 [ "$failures" = 0 ] && echo "all tests passed"

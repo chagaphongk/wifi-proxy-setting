@@ -18,9 +18,9 @@
 - [x] Copy Terminal Commands: copy `export http_proxy=...` and `https_proxy=...`
 - [x] Bypass list, for example `localhost` and internal domains
 
-## Round 4
+## Round 4 (version 2.0)
 
-- [ ] Several profiles, with switching from the menu
+- [x] Several profiles, with switching from the menu
 
 ## Not planned
 

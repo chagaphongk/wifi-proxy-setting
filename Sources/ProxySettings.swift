@@ -5,6 +5,8 @@ enum ProxySettingsError: LocalizedError {
     case invalidHost(protocolName: String)
     case invalidPort(protocolName: String)
     case invalidBypassEntry(String)
+    case missingProfileName
+    case duplicateProfileName(String)
 
     var errorDescription: String? {
         switch self {
@@ -19,6 +21,12 @@ enum ProxySettingsError: LocalizedError {
 
         case .invalidBypassEntry(let entry):
             return "\"\(entry)\" cannot be used in Bypass. Enter host names or addresses, for example localhost or *.example.com."
+
+        case .missingProfileName:
+            return "Enter a name for the profile."
+
+        case .duplicateProfileName(let name):
+            return "Another profile is already named \"\(name)\"."
         }
     }
 }
@@ -98,25 +106,5 @@ extension ProxySettings {
         bypassEntries = try savedValues.decodeIfPresent([String].self, forKey: .bypassEntries)
         http = try savedValues.decode(ProxyEndpoint.self, forKey: .http)
         https = try savedValues.decode(ProxyEndpoint.self, forKey: .https)
-    }
-}
-
-enum ProxySettingsStore {
-    private static let settingsKey = "proxySettings"
-
-    static func load() -> ProxySettings {
-        guard
-            let savedData = UserDefaults.standard.data(forKey: settingsKey),
-            let savedSettings = try? JSONDecoder().decode(ProxySettings.self, from: savedData)
-        else {
-            return .unconfigured
-        }
-
-        return savedSettings
-    }
-
-    static func save(_ settings: ProxySettings) throws {
-        let encodedSettings = try JSONEncoder().encode(settings)
-        UserDefaults.standard.set(encodedSettings, forKey: settingsKey)
     }
 }

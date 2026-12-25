@@ -1,117 +1,36 @@
 import AppKit
 
-final class EndpointRow: NSObject {
-    private let protocolName: String
-    private let savedEndpoint: ProxyEndpoint
-    fileprivate let selectionCheckbox: NSButton
-    fileprivate let hostField = NSTextField()
-    fileprivate let portField = NSTextField()
-
-    var isSelected: Bool { selectionCheckbox.state == .on }
-    var views: [NSView] { [selectionCheckbox, hostField, portField] }
-
-    init(protocolName: String, endpoint: ProxyEndpoint) {
-        self.protocolName = protocolName
-        savedEndpoint = endpoint
-        selectionCheckbox = NSButton(checkboxWithTitle: protocolName, target: nil, action: nil)
-        super.init()
-
-        selectionCheckbox.state = endpoint.isSelected ? .on : .off
-        selectionCheckbox.target = self
-        selectionCheckbox.action = #selector(updateFieldAvailability)
-        hostField.stringValue = endpoint.host
-        hostField.placeholderString = "proxy.example.com"
-        hostField.setAccessibilityLabel("\(protocolName) host")
-        hostField.widthAnchor.constraint(equalToConstant: 220).isActive = true
-        portField.stringValue = String(endpoint.port)
-        portField.placeholderString = "8080"
-        portField.setAccessibilityLabel("\(protocolName) port")
-        portField.widthAnchor.constraint(equalToConstant: 70).isActive = true
-        updateFieldAvailability()
-    }
-
-    func endpoint() throws -> ProxyEndpoint {
-        do {
-            return try ProxyEndpoint.parse(
-                protocolName: protocolName,
-                isSelected: isSelected,
-                hostText: hostField.stringValue,
-                portText: portField.stringValue
-            )
-        } catch where !isSelected {
-            return ProxyEndpoint(isSelected: false, host: savedEndpoint.host, port: savedEndpoint.port)
-        }
-    }
-
-    @objc private func updateFieldAvailability() {
-        hostField.isEnabled = isSelected
-        portField.isEnabled = isSelected
-    }
-}
-
-final class NetworkServicePicker {
-    private let automaticTitle = "Automatic"
-    let popUpButton = NSPopUpButton()
-
-    var selectedService: String? {
-        let isAutomatic = popUpButton.indexOfSelectedItem == 0
-        return isAutomatic ? nil : popUpButton.titleOfSelectedItem
-    }
-
-    init(availableServices: [String], selectedService: String?) {
-        popUpButton.setAccessibilityLabel("Network")
-        popUpButton.addItem(withTitle: automaticTitle)
-        popUpButton.menu?.addItem(.separator())
-        popUpButton.addItems(withTitles: availableServices)
-
-        guard let selectedService = selectedService else {
-            return
-        }
-
-        if !availableServices.contains(selectedService) {
-            popUpButton.addItem(withTitle: selectedService)
-        }
-
-        popUpButton.selectItem(withTitle: selectedService)
-    }
-}
-
 final class SettingsWindowController: NSWindowController {
-    private let networkServicePicker: NetworkServicePicker
-    private let currentSettings: ProxySettings
+    private var profiles: ProxyProfiles
+    private var editedProfile: ProxyProfile
     private let systemBypassEntries: [String]
-    private let bypassField = NSTextField()
-    private let testButton = NSButton(title: "Test", target: nil, action: nil)
+    private let onSave: (ProxyProfiles) -> Void
     private let proxyTester = ProxyTester()
+
+    private let profilePopUpButton = NSPopUpButton()
+    private let deleteButton = NSButton(title: "Delete", target: nil, action: nil)
+    private let nameField = NSTextField()
+    private let networkServicePicker: NetworkServicePicker
     private let httpRow: EndpointRow
     private let httpsRow: EndpointRow
+    private let bypassField = NSTextField()
     private let automaticCheckbox = NSButton(checkboxWithTitle: "Turn on and off automatically", target: nil, action: nil)
     private let loginCheckbox = NSButton(checkboxWithTitle: "Open at login", target: nil, action: nil)
-    private let onSave: (ProxySettings) -> Void
+    private let testButton = NSButton(title: "Test", target: nil, action: nil)
 
     init(
-        settings: ProxySettings,
+        profiles: ProxyProfiles,
         availableServices: [String],
         systemBypassEntries: [String],
-        onSave: @escaping (ProxySettings) -> Void
+        onSave: @escaping (ProxyProfiles) -> Void
     ) {
-        currentSettings = settings
+        self.profiles = profiles
+        editedProfile = profiles.selected
         self.systemBypassEntries = systemBypassEntries
-        networkServicePicker = NetworkServicePicker(
-            availableServices: availableServices,
-            selectedService: settings.networkService
-        )
-        httpRow = EndpointRow(protocolName: "HTTP", endpoint: settings.http)
-        httpsRow = EndpointRow(protocolName: "HTTPS", endpoint: settings.https)
-        bypassField.stringValue = BypassList.text(for: settings.bypassEntries ?? systemBypassEntries)
-        bypassField.placeholderString = "localhost, *.example.com"
-        bypassField.toolTip = "Hosts that do not use the proxy"
-        bypassField.setAccessibilityLabel("Bypass")
-        automaticCheckbox.state = settings.switchesAutomatically ? .on : .off
-        automaticCheckbox.toolTip = "On when the proxy can be reached, off when it cannot"
-        loginCheckbox.state = LoginItem.isEnabled ? .on : .off
-        loginCheckbox.isEnabled = LoginItem.isSupported
         self.onSave = onSave
+        networkServicePicker = NetworkServicePicker(availableServices: availableServices)
+        httpRow = EndpointRow(protocolName: "HTTP", endpoint: profiles.selected.settings.http)
+        httpsRow = EndpointRow(protocolName: "HTTPS", endpoint: profiles.selected.settings.https)
         let settingsWindow = NSWindow(
             contentRect: .zero,
             styleMask: [.titled, .closable],
@@ -122,6 +41,8 @@ final class SettingsWindowController: NSWindowController {
         settingsWindow.isReleasedWhenClosed = false
         super.init(window: settingsWindow)
 
+        configureControls()
+        show(profiles.selected)
         let contentView = makeContentView()
         settingsWindow.contentView = contentView
         settingsWindow.setContentSize(contentView.fittingSize)
@@ -133,43 +54,67 @@ final class SettingsWindowController: NSWindowController {
         fatalError("init(coder:) is not supported")
     }
 
+    private func configureControls() {
+        profilePopUpButton.target = self
+        profilePopUpButton.action = #selector(editChosenProfile)
+        profilePopUpButton.setAccessibilityLabel("Profile")
+        deleteButton.target = self
+        deleteButton.action = #selector(deleteProfile)
+        nameField.placeholderString = "Office"
+        nameField.setAccessibilityLabel("Name")
+        nameField.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        bypassField.placeholderString = "localhost, *.example.com"
+        bypassField.toolTip = "Hosts that do not use the proxy"
+        bypassField.setAccessibilityLabel("Bypass")
+        automaticCheckbox.toolTip = "On when the proxy can be reached, off when it cannot"
+        loginCheckbox.state = LoginItem.isEnabled ? .on : .off
+        loginCheckbox.isEnabled = LoginItem.isSupported
+        testButton.target = self
+        testButton.action = #selector(testProxy)
+    }
+
     private func makeContentView() -> NSView {
-        let networkRow = NSStackView(views: [NSTextField(labelWithString: "Network"), networkServicePicker.popUpButton])
+        let addButton = NSButton(title: "Add", target: self, action: #selector(addProfile))
+        let profileControls = NSStackView(views: [profilePopUpButton, addButton, deleteButton])
+        let profileGrid = NSGridView(views: [
+            [NSTextField(labelWithString: "Profile"), profileControls],
+            [NSTextField(labelWithString: "Name"), nameField],
+            [NSTextField(labelWithString: "Network"), networkServicePicker.popUpButton],
+        ])
         let endpointGrid = NSGridView(views: [
             [NSTextField(labelWithString: "Use for"), NSTextField(labelWithString: "Host"), NSTextField(labelWithString: "Port")],
             httpRow.views,
             httpsRow.views,
         ])
-        endpointGrid.rowSpacing = 8
-        endpointGrid.columnSpacing = 12
-        endpointGrid.rowAlignment = .firstBaseline
+        for grid in [profileGrid, endpointGrid] {
+            grid.rowSpacing = 8
+            grid.columnSpacing = 12
+            grid.rowAlignment = .firstBaseline
+        }
 
         let bypassRow = NSStackView(views: [NSTextField(labelWithString: "Bypass"), bypassField])
+        let optionColumn = NSStackView(views: [automaticCheckbox, loginCheckbox])
+        optionColumn.orientation = .vertical
+        optionColumn.alignment = .leading
 
-        testButton.target = self
-        testButton.action = #selector(testProxy)
         let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancel))
         cancelButton.keyEquivalent = "\u{1b}"
         let saveButton = NSButton(title: "Save", target: self, action: #selector(save))
         saveButton.keyEquivalent = "\r"
         let buttonRow = NSStackView(views: [cancelButton, saveButton])
 
-        let optionColumn = NSStackView(views: [automaticCheckbox, loginCheckbox])
-        optionColumn.orientation = .vertical
-        optionColumn.alignment = .leading
-
         let contentView = NSView()
-        for section in [networkRow, endpointGrid, bypassRow, optionColumn, testButton, buttonRow] {
+        for section in [profileGrid, endpointGrid, bypassRow, optionColumn, testButton, buttonRow] {
             section.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(section)
         }
 
         let margin: CGFloat = 20
         NSLayoutConstraint.activate([
-            networkRow.topAnchor.constraint(equalTo: contentView.topAnchor, constant: margin),
-            networkRow.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
-            networkRow.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -margin),
-            endpointGrid.topAnchor.constraint(equalTo: networkRow.bottomAnchor, constant: margin),
+            profileGrid.topAnchor.constraint(equalTo: contentView.topAnchor, constant: margin),
+            profileGrid.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
+            profileGrid.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -margin),
+            endpointGrid.topAnchor.constraint(equalTo: profileGrid.bottomAnchor, constant: margin),
             endpointGrid.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
             endpointGrid.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin),
             bypassRow.topAnchor.constraint(equalTo: endpointGrid.bottomAnchor, constant: margin),
@@ -186,17 +131,82 @@ final class SettingsWindowController: NSWindowController {
         return contentView
     }
 
+    private func show(_ profile: ProxyProfile) {
+        editedProfile = profile
+        showProfileChoices()
+        nameField.stringValue = profile.name
+        networkServicePicker.show(profile.settings.networkService)
+        httpRow.show(profile.settings.http)
+        httpsRow.show(profile.settings.https)
+        bypassField.stringValue = BypassList.text(for: profile.settings.bypassEntries ?? systemBypassEntries)
+        automaticCheckbox.state = profile.settings.switchesAutomatically ? .on : .off
+    }
+
+    private func showProfileChoices() {
+        let profileMenu = NSMenu()
+        for profile in profiles.all {
+            let title = profile.name.isEmpty ? "New profile" : profile.name
+            let profileItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            profileItem.representedObject = profile.id
+            profileMenu.addItem(profileItem)
+        }
+
+        profilePopUpButton.menu = profileMenu
+        profilePopUpButton.selectItem(at: profilePopUpButton.indexOfItem(withRepresentedObject: editedProfile.id))
+        deleteButton.isEnabled = profiles.all.count > 1
+    }
+
+    @objc private func editChosenProfile() {
+        guard let chosenID = profilePopUpButton.selectedItem?.representedObject as? UUID else {
+            return
+        }
+
+        do {
+            try keepEnteredProfile()
+        } catch {
+            showProfileChoices()
+            showMessage("Finish this profile first", details: error.localizedDescription, style: .warning)
+            return
+        }
+
+        if let chosenProfile = profiles.profile(withID: chosenID) {
+            show(chosenProfile)
+        }
+    }
+
+    @objc private func addProfile() {
+        do {
+            try keepEnteredProfile()
+        } catch {
+            showMessage("Finish this profile first", details: error.localizedDescription, style: .warning)
+            return
+        }
+
+        var newSettings = ProxySettings.unconfigured
+        newSettings.bypassEntries = editedProfile.settings.bypassEntries ?? systemBypassEntries
+        let newProfile = ProxyProfile(name: "", settings: newSettings)
+        profiles.add(newProfile)
+        show(newProfile)
+        window?.makeFirstResponder(nameField)
+    }
+
+    @objc private func deleteProfile() {
+        profiles.remove(editedProfile.id)
+        show(profiles.selected)
+    }
+
     @objc private func cancel() {
         close()
     }
 
     @objc private func save() {
         do {
-            let settings = try enteredSettings()
+            try keepEnteredProfile()
+            profiles.keepSeparateBypassLists(systemEntries: systemBypassEntries)
             try LoginItem.setEnabled(loginCheckbox.state == .on)
-            try ProxySettingsStore.save(settings)
+            try ProxyProfileStore.save(profiles)
             close()
-            onSave(settings)
+            onSave(profiles)
         } catch {
             showMessage("Could not save the settings", details: error.localizedDescription, style: .warning)
         }
@@ -220,6 +230,12 @@ final class SettingsWindowController: NSWindowController {
         }
     }
 
+    private func keepEnteredProfile() throws {
+        editedProfile.name = try profiles.validatedName(nameField.stringValue, forProfile: editedProfile.id)
+        editedProfile.settings = try enteredSettings()
+        profiles.update(editedProfile)
+    }
+
     private func enteredSettings() throws -> ProxySettings {
         guard httpRow.isSelected || httpsRow.isSelected else {
             throw ProxySettingsError.noProtocolSelected
@@ -236,7 +252,7 @@ final class SettingsWindowController: NSWindowController {
 
     private func enteredBypassEntries() throws -> [String]? {
         let entries = BypassList.entries(in: bypassField.stringValue)
-        let isSystemListUnchanged = currentSettings.bypassEntries == nil && entries == systemBypassEntries
+        let isSystemListUnchanged = editedProfile.settings.bypassEntries == nil && entries == systemBypassEntries
         if isSystemListUnchanged {
             return nil
         }
