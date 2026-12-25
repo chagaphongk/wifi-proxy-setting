@@ -28,17 +28,19 @@ check "uses the default route" "$(FAKE_DEFAULT_DEVICE=en7 network)" "USB 10/100 
 check "VPN route uses the connected cable" "$(FAKE_DEFAULT_DEVICE=utun4 FAKE_CONNECTED_DEVICES='en7 en0' network)" "USB 10/100 LAN"
 check "VPN route uses connected Wi-Fi" "$(FAKE_DEFAULT_DEVICE=utun4 FAKE_CONNECTED_DEVICES=en0 network)" "Wi-Fi"
 check "nothing connected falls back to Wi-Fi" "$(FAKE_DEFAULT_DEVICE=utun4 network)" "Wi-Fi"
+check "says when nothing is connected" "$(FAKE_DEFAULT_DEVICE=utun4 proxy status | sed -n 2p)" "Connected: none"
 check "a chosen network wins" "$(WIFI_PROXY_SERVICE='USB 10/100 LAN' network)" "USB 10/100 LAN"
-check "turns both on" "$(proxy on | one_line)" "Network: Wi-Fi|HTTP: Yes a.example:80|HTTPS: Yes b.example:8080|"
-check "turns the unselected one off" "$(WIFI_PROXY_HTTPS_SELECTED=no proxy on | one_line)" "Network: Wi-Fi|HTTP: Yes a.example:80|HTTPS: No|"
-check "turns both off" "$(proxy off | one_line)" "Network: Wi-Fi|HTTP: No|HTTPS: No|"
+check "turns both on" "$(proxy on | one_line)" "Network: Wi-Fi|Connected: Wi-Fi|HTTP: Yes a.example:80|HTTPS: Yes b.example:8080|"
+check "turns the unselected one off" "$(WIFI_PROXY_HTTPS_SELECTED=no proxy on | one_line)" "Network: Wi-Fi|Connected: Wi-Fi|HTTP: Yes a.example:80|HTTPS: No|"
+check "turns both off" "$(proxy off | one_line)" "Network: Wi-Fi|Connected: Wi-Fi|HTTP: No|HTTPS: No|"
 
 reset
 (export WIFI_PROXY_HTTPS_HOST=''; proxy on > "$work/output"); check "missing host fails" "$?" 1
 check "missing host changes nothing" "$(grep -c '^-set' "$FAKE_STATE/calls")" 0
 (export WIFI_PROXY_SERVICE=Missing; proxy on > "$work/output"); check "unknown network fails" "$?" 8
 
-swiftc -swift-version 5 tests/main.swift Sources/ProxySettings.swift Sources/ProxyStatus.swift -o "$work/unit" || exit 1
+swiftc -swift-version 5 tests/main.swift Sources/ProxySettings.swift Sources/ProxyStatus.swift \
+  Sources/ProxyScript.swift Sources/AutomaticSwitch.swift Sources/ReachabilityMonitor.swift -o "$work/unit" || exit 1
 "$work/unit" || failures=$((failures + 1))
 
 [ "$failures" = 0 ] && echo "all tests passed"

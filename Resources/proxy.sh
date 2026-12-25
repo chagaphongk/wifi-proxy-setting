@@ -28,10 +28,9 @@ first_connected_service() {
   done
 }
 
-active_service() {
+connected_service() {
   service=$(default_route_service)
-  service="${service:-$(first_connected_service)}"
-  printf '%s\n' "${service:-Wi-Fi}"
+  printf '%s\n' "${service:-$(first_connected_service)}"
 }
 
 enabled_address() {
@@ -44,6 +43,7 @@ enabled_address() {
 
 show_status() {
   printf 'Network: %s\n' "$SERVICE"
+  printf 'Connected: %s\n' "${CONNECTED_SERVICE:-none}"
   printf 'HTTP: '; networksetup -getwebproxy "$SERVICE" | enabled_address
   printf 'HTTPS: '; networksetup -getsecurewebproxy "$SERVICE" | enabled_address
 }
@@ -60,7 +60,8 @@ if [ "$1" = services ]; then
   exit 0
 fi
 
-SERVICE="${WIFI_PROXY_SERVICE:-$(active_service)}"
+CONNECTED_SERVICE=$(connected_service)
+SERVICE="${WIFI_PROXY_SERVICE:-${CONNECTED_SERVICE:-Wi-Fi}}"
 HTTP_SELECTED="${WIFI_PROXY_HTTP_SELECTED:-yes}"
 HTTP_HOST="$WIFI_PROXY_HTTP_HOST"
 HTTP_PORT="${WIFI_PROXY_HTTP_PORT:-8080}"

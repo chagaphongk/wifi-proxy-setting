@@ -8,6 +8,7 @@ enum ProxyState: Equatable {
 
 struct ProxyStatus: Equatable {
     let networkService: String
+    let isNetworkConnected: Bool
     let httpAddress: String?
     let httpsAddress: String?
 
@@ -19,6 +20,7 @@ struct ProxyStatus: Equatable {
         }
 
         networkService = value(after: "Network: ") ?? "Unknown"
+        isNetworkConnected = value(after: "Connected: ").map { $0 != "none" } ?? false
         httpAddress = value(after: "HTTP: Yes ")
         httpsAddress = value(after: "HTTPS: Yes ")
     }

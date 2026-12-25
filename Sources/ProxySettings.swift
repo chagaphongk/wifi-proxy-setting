@@ -45,6 +45,7 @@ struct ProxyEndpoint: Codable, Equatable {
 
 struct ProxySettings: Codable, Equatable {
     var networkService: String?
+    var switchesAutomatically = false
     var http: ProxyEndpoint
     var https: ProxyEndpoint
 
@@ -54,9 +55,12 @@ struct ProxySettings: Codable, Equatable {
         https: ProxyEndpoint(isSelected: true, host: "", port: 8080)
     )
 
+    var selectedEndpoints: [ProxyEndpoint] {
+        [http, https].filter(\.isSelected)
+    }
+
     var isConfigured: Bool {
-        let selectedEndpoints = [http, https].filter(\.isSelected)
-        return !selectedEndpoints.isEmpty && selectedEndpoints.allSatisfy { !$0.host.isEmpty }
+        !selectedEndpoints.isEmpty && selectedEndpoints.allSatisfy { !$0.host.isEmpty }
     }
 
     var summary: String {
@@ -76,6 +80,16 @@ struct ProxySettings: Codable, Equatable {
             "WIFI_PROXY_HTTPS_HOST": https.host,
             "WIFI_PROXY_HTTPS_PORT": String(https.port),
         ]
+    }
+}
+
+extension ProxySettings {
+    init(from decoder: Decoder) throws {
+        let savedValues = try decoder.container(keyedBy: CodingKeys.self)
+        networkService = try savedValues.decodeIfPresent(String.self, forKey: .networkService)
+        switchesAutomatically = try savedValues.decodeIfPresent(Bool.self, forKey: .switchesAutomatically) ?? false
+        http = try savedValues.decode(ProxyEndpoint.self, forKey: .http)
+        https = try savedValues.decode(ProxyEndpoint.self, forKey: .https)
     }
 }
 

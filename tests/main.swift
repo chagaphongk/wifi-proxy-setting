@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 var failureCount = 0
 
@@ -45,4 +46,60 @@ expect(isRejected(host: " a.example ", port: " 65535 "), false, "accepts surroun
 let settingsFromVersion16 = #"{"http":{"isSelected":true,"host":"a.example","port":80},"https":{"isSelected":true,"host":"b.example","port":8080}}"#
 expect(try? JSONDecoder().decode(ProxySettings.self, from: Data(settingsFromVersion16.utf8)), bothProtocols, "keeps settings saved by version 1.6")
 
-exit(failureCount == 0 ? 0 : 1)
+func commands(_ steps: [(service: String, isReachable: Bool, state: ProxyState)]) -> [ProxyCommand?] {
+    var automaticSwitch = AutomaticSwitch()
+    return steps.map { step in
+        let situation = NetworkSituation(networkService: step.service, isProxyReachable: step.isReachable)
+        return automaticSwitch.command(for: situation, currentState: step.state)
+    }
+}
+
+expect(commands([("Wi-Fi", true, .off)]), [.on], "turns on when the proxy is reachable at start")
+expect(commands([("Wi-Fi", true, .off), ("Wi-Fi", true, .on), ("Wi-Fi", false, .on)]), [.on, nil, .off], "turns off when the proxy becomes unreachable")
+expect(commands([("Wi-Fi", true, .on), ("Wi-Fi", true, .off)]), [nil, nil], "keeps a manual switch off")
+expect(commands([("Wi-Fi", false, .off), ("Wi-Fi", false, .on)]), [nil, nil], "keeps a manual switch on")
+expect(commands([("Wi-Fi", true, .on), ("LAN", true, .off)]), [nil, .on], "turns on again on a new network")
+expect(commands([("Wi-Fi", true, .differentProxy(addresses: "x")), ("Wi-Fi", false, .differentProxy(addresses: "x"))]), [nil, nil], "never touches a different proxy")
+
+func servicesLeftBehind(_ services: [String]) -> [String?] {
+    var tracker = NetworkMoveTracker()
+    return services.map { tracker.serviceLeftBehind(afterSeeing: $0) }
+}
+
+expect(servicesLeftBehind(["LAN", "Wi-Fi", "Wi-Fi", "Wi-Fi"]), [nil, nil, "LAN", nil], "reports a move after seeing the new network twice")
+expect(servicesLeftBehind(["LAN", "Wi-Fi", "LAN", "Wi-Fi", "LAN"]), [nil, nil, nil, nil, nil], "ignores a network that only flickers")
+
+let loopbackOnly = NWParameters.tcp
+loopbackOnly.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+let fakeProxy = try NWListener(using: loopbackOnly)
+fakeProxy.newConnectionHandler = { $0.start(queue: .main) }
+
+func probe(port: Int, completion: @escaping (Bool) -> Void) {
+    EndpointProbe(endpoint: ProxyEndpoint(isSelected: true, host: "127.0.0.1", port: port), completion: completion)
+        .start(timeoutInSeconds: 3)
+}
+
+fakeProxy.stateUpdateHandler = { state in
+    guard state == .ready, let port = fakeProxy.port.map({ Int($0.rawValue) }) else {
+        return
+    }
+
+    probe(port: port) { isReachable in
+        expect(isReachable, true, "reaches a listening proxy")
+        fakeProxy.stateUpdateHandler = nil
+        fakeProxy.cancel()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            probe(port: port) { isReachable in
+                expect(isReachable, false, "does not reach a closed port")
+                exit(failureCount == 0 ? 0 : 1)
+            }
+        }
+    }
+}
+fakeProxy.start(queue: .main)
+DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+    print("FAIL  the reachability tests did not finish")
+    exit(1)
+}
+dispatchMain()

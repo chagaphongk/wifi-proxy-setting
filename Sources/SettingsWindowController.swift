@@ -80,6 +80,7 @@ final class SettingsWindowController: NSWindowController {
     private let networkServicePicker: NetworkServicePicker
     private let httpRow: EndpointRow
     private let httpsRow: EndpointRow
+    private let automaticCheckbox = NSButton(checkboxWithTitle: "Turn on and off automatically", target: nil, action: nil)
     private let loginCheckbox = NSButton(checkboxWithTitle: "Open at login", target: nil, action: nil)
     private let onSave: (ProxySettings) -> Void
 
@@ -90,6 +91,8 @@ final class SettingsWindowController: NSWindowController {
         )
         httpRow = EndpointRow(protocolName: "HTTP", endpoint: settings.http)
         httpsRow = EndpointRow(protocolName: "HTTPS", endpoint: settings.https)
+        automaticCheckbox.state = settings.switchesAutomatically ? .on : .off
+        automaticCheckbox.toolTip = "On when the proxy can be reached, off when it cannot"
         loginCheckbox.state = LoginItem.isEnabled ? .on : .off
         loginCheckbox.isEnabled = LoginItem.isSupported
         self.onSave = onSave
@@ -131,8 +134,12 @@ final class SettingsWindowController: NSWindowController {
         saveButton.keyEquivalent = "\r"
         let buttonRow = NSStackView(views: [cancelButton, saveButton])
 
+        let optionColumn = NSStackView(views: [automaticCheckbox, loginCheckbox])
+        optionColumn.orientation = .vertical
+        optionColumn.alignment = .leading
+
         let contentView = NSView()
-        for section in [networkRow, endpointGrid, loginCheckbox, buttonRow] {
+        for section in [networkRow, endpointGrid, optionColumn, buttonRow] {
             section.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(section)
         }
@@ -145,9 +152,9 @@ final class SettingsWindowController: NSWindowController {
             endpointGrid.topAnchor.constraint(equalTo: networkRow.bottomAnchor, constant: margin),
             endpointGrid.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
             endpointGrid.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin),
-            loginCheckbox.topAnchor.constraint(equalTo: endpointGrid.bottomAnchor, constant: margin),
-            loginCheckbox.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
-            buttonRow.topAnchor.constraint(equalTo: loginCheckbox.bottomAnchor, constant: margin),
+            optionColumn.topAnchor.constraint(equalTo: endpointGrid.bottomAnchor, constant: margin),
+            optionColumn.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
+            buttonRow.topAnchor.constraint(equalTo: optionColumn.bottomAnchor, constant: margin),
             buttonRow.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin),
             buttonRow.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -margin),
         ])
@@ -166,6 +173,7 @@ final class SettingsWindowController: NSWindowController {
 
             let settings = ProxySettings(
                 networkService: networkServicePicker.selectedService,
+                switchesAutomatically: automaticCheckbox.state == .on,
                 http: try httpRow.endpoint(),
                 https: try httpsRow.endpoint()
             )

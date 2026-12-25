@@ -6,9 +6,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggleProxy), keyEquivalent: "")
     private let networkItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private var status = ProxyStatus(scriptOutput: "")
     private var proxyState = ProxyState.off
     private var settings = ProxySettingsStore.load()
     private var settingsWindowController: SettingsWindowController?
+    private var automaticSwitch = AutomaticSwitch()
+    private var networkMoveTracker = NetworkMoveTracker()
+    private lazy var reachabilityMonitor = ReachabilityMonitor { [weak self] isProxyReachable in
+        self?.switchAutomatically(isProxyReachable: isProxyReachable)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenuWithTextEditing()
@@ -28,10 +34,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.menu = menu
 
         refresh()
+        restartAutomaticSwitch()
         Timer.scheduledTimer(
             timeInterval: refreshIntervalInSeconds,
             target: self,
-            selector: #selector(refresh),
+            selector: #selector(refreshPeriodically),
             userInfo: nil,
             repeats: true
         )
@@ -56,8 +63,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
     }
 
-    @objc private func refresh() {
-        let status = ProxyStatus(scriptOutput: runProxyScript(.status, settings: settings).output)
+    private func currentStatus(for settings: ProxySettings) -> ProxyStatus {
+        ProxyStatus(scriptOutput: runProxyScript(.status, settings: settings).output)
+    }
+
+    @objc private func refreshPeriodically() {
+        refresh()
+        turnOffProxyLeftBehind()
+    }
+
+    private func refresh() {
+        status = currentStatus(for: settings)
         proxyState = status.state(for: settings)
         networkItem.title = "Network: \(status.networkService)"
 
@@ -82,6 +98,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
         statusItem.button?.toolTip = "wifi-proxy-setting: \(toolTip)"
         toggleItem.title = toggleTitle
+    }
+
+    private func turnOffProxyLeftBehind() {
+        let followsConnectedNetwork = settings.networkService == nil && status.isNetworkConnected
+        guard
+            followsConnectedNetwork,
+            let serviceLeftBehind = networkMoveTracker.serviceLeftBehind(afterSeeing: status.networkService)
+        else {
+            return
+        }
+
+        var settingsLeftBehind = settings
+        settingsLeftBehind.networkService = serviceLeftBehind
+        if currentStatus(for: settingsLeftBehind).state(for: settings) == .on {
+            _ = runProxyScript(.off, settings: settingsLeftBehind)
+        }
+    }
+
+    private func restartAutomaticSwitch() {
+        automaticSwitch = AutomaticSwitch()
+
+        if settings.switchesAutomatically && settings.isConfigured {
+            reachabilityMonitor.start(endpoints: settings.selectedEndpoints)
+        } else {
+            reachabilityMonitor.stop()
+        }
+    }
+
+    private func switchAutomatically(isProxyReachable: Bool) {
+        refresh()
+        let situation = NetworkSituation(networkService: status.networkService, isProxyReachable: isProxyReachable)
+
+        if let command = automaticSwitch.command(for: situation, currentState: proxyState) {
+            changeProxy(command)
+        }
     }
 
     @objc private func toggleProxy() {
@@ -124,6 +175,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func use(_ savedSettings: ProxySettings) {
+        apply(savedSettings)
+        networkMoveTracker = NetworkMoveTracker()
+        restartAutomaticSwitch()
+    }
+
+    private func apply(_ savedSettings: ProxySettings) {
         refresh()
         let previousSettings = settings
         let wasProxyOn = proxyState == .on

@@ -7,10 +7,10 @@
 - [x] Report ON only when the enabled proxy matches the settings, and warn when it is a different one
 - [x] Open Settings on the first "Turn Proxy On" instead of using an example host
 
-## Round 2
+## Round 2 (version 1.8)
 
-- [ ] Turn the proxy on and off automatically: on when the proxy host can be reached, off when it cannot
-- [ ] Turn the proxy off on the old network when "Automatic" moves to another one
+- [x] Turn the proxy on and off automatically: on when the proxy host can be reached, off when it cannot
+- [x] Turn the proxy off on the old network when "Automatic" moves to another one
 
 ## Round 3
 
