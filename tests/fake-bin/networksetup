@@ -37,6 +37,20 @@ fi
 case "$1" in
   -getwebproxy) print_proxy "$file.http" ;;
   -getsecurewebproxy) print_proxy "$file.https" ;;
+  -setproxybypassdomains)
+    shift 2
+    [ "$1" = Empty ] && shift
+    printf '%s\n' "$@" > "$file.bypass"
+    ;;
+  -getproxybypassdomains)
+    if [ ! -e "$file.bypass" ]; then
+      printf '*.local\n169.254/16\n'
+    elif [ -n "$(cat "$file.bypass")" ]; then
+      cat "$file.bypass"
+    else
+      echo "There aren't any bypass domains set on $2."
+    fi
+    ;;
   -setwebproxy) echo "$3 $4" > "$file.http" ;;
   -setsecurewebproxy) echo "$3 $4" > "$file.https" ;;
   -setwebproxystate) : > "$file.http" ;;

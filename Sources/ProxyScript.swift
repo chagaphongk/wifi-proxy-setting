@@ -5,6 +5,7 @@ enum ProxyCommand: String {
     case off
     case status
     case services
+    case bypass
 }
 
 struct ProxyCommandResult {

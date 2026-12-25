@@ -4,6 +4,7 @@ enum ProxySettingsError: LocalizedError {
     case noProtocolSelected
     case invalidHost(protocolName: String)
     case invalidPort(protocolName: String)
+    case invalidBypassEntry(String)
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +16,9 @@ enum ProxySettingsError: LocalizedError {
 
         case .invalidPort(let protocolName):
             return "Enter a port from 1 to 65535 for \(protocolName)."
+
+        case .invalidBypassEntry(let entry):
+            return "\"\(entry)\" cannot be used in Bypass. Enter host names or addresses, for example localhost or *.example.com."
         }
     }
 }
@@ -46,6 +50,7 @@ struct ProxyEndpoint: Codable, Equatable {
 struct ProxySettings: Codable, Equatable {
     var networkService: String?
     var switchesAutomatically = false
+    var bypassEntries: [String]?
     var http: ProxyEndpoint
     var https: ProxyEndpoint
 
@@ -71,7 +76,7 @@ struct ProxySettings: Codable, Equatable {
     }
 
     var scriptEnvironment: [String: String] {
-        [
+        var environment = [
             "WIFI_PROXY_SERVICE": networkService ?? "",
             "WIFI_PROXY_HTTP_SELECTED": http.isSelected ? "yes" : "no",
             "WIFI_PROXY_HTTP_HOST": http.host,
@@ -80,6 +85,8 @@ struct ProxySettings: Codable, Equatable {
             "WIFI_PROXY_HTTPS_HOST": https.host,
             "WIFI_PROXY_HTTPS_PORT": String(https.port),
         ]
+        environment["WIFI_PROXY_BYPASS"] = bypassEntries?.joined(separator: " ")
+        return environment
     }
 }
 
@@ -88,6 +95,7 @@ extension ProxySettings {
         let savedValues = try decoder.container(keyedBy: CodingKeys.self)
         networkService = try savedValues.decodeIfPresent(String.self, forKey: .networkService)
         switchesAutomatically = try savedValues.decodeIfPresent(Bool.self, forKey: .switchesAutomatically) ?? false
+        bypassEntries = try savedValues.decodeIfPresent([String].self, forKey: .bypassEntries)
         http = try savedValues.decode(ProxyEndpoint.self, forKey: .http)
         https = try savedValues.decode(ProxyEndpoint.self, forKey: .https)
     }

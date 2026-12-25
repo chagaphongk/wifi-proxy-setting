@@ -21,12 +21,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggleItem.target = self
         showIcon("power", on: toggleItem)
         showIcon("cable.connector", on: networkItem)
+        let copyCommandsItem = makeMenuItem(title: "Copy Terminal Commands", symbolName: "terminal", action: #selector(copyTerminalCommands))
         let wifiSettingsItem = makeMenuItem(title: "Wi-Fi Settings", symbolName: "wifi", action: #selector(openWifiSettings))
         let settingsItem = makeMenuItem(title: "Settings", symbolName: "gearshape", action: #selector(openSettings), keyEquivalent: ",")
         let quitItem = makeMenuItem(title: "Quit wifi-proxy-setting", symbolName: "xmark.circle", action: #selector(quit), keyEquivalent: "q")
         let menu = NSMenu()
         menu.addItem(networkItem)
         menu.addItem(toggleItem)
+        menu.addItem(copyCommandsItem)
         menu.addItem(wifiSettingsItem)
         menu.addItem(settingsItem)
         menu.addItem(.separator())
@@ -163,7 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !isSettingsWindowOpen {
             settingsWindowController = SettingsWindowController(
                 settings: settings,
-                availableServices: availableNetworkServices()
+                availableServices: availableNetworkServices(),
+                systemBypassEntries: systemBypassEntries()
             ) { [weak self] savedSettings in
                 self?.use(savedSettings)
             }
@@ -203,7 +206,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func availableNetworkServices() -> [String] {
-        let result = runProxyScript(.services, settings: settings)
+        outputLines(of: .services)
+    }
+
+    private func systemBypassEntries() -> [String] {
+        outputLines(of: .bypass)
+    }
+
+    private func outputLines(of command: ProxyCommand) -> [String] {
+        let result = runProxyScript(command, settings: settings)
         guard result.succeeded else {
             return []
         }
@@ -223,6 +234,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(NSMenuItem())
         mainMenu.addItem(editMenuItem)
         return mainMenu
+    }
+
+    @objc private func copyTerminalCommands() {
+        if !settings.isConfigured {
+            openSettings()
+            return
+        }
+
+        let bypassEntries = settings.bypassEntries ?? systemBypassEntries()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(settings.terminalCommands(bypassEntries: bypassEntries), forType: .string)
     }
 
     @objc private func openWifiSettings() {

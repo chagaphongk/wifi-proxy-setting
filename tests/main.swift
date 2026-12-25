@@ -69,6 +69,17 @@ func servicesLeftBehind(_ services: [String]) -> [String?] {
 expect(servicesLeftBehind(["LAN", "Wi-Fi", "Wi-Fi", "Wi-Fi"]), [nil, nil, "LAN", nil], "reports a move after seeing the new network twice")
 expect(servicesLeftBehind(["LAN", "Wi-Fi", "LAN", "Wi-Fi", "LAN"]), [nil, nil, nil, nil, nil], "ignores a network that only flickers")
 
+expect(BypassList.entries(in: " localhost,*.example.com\n10.0.0.0/8 , "), ["localhost", "*.example.com", "10.0.0.0/8"], "splits the bypass list")
+expect((try? BypassList.validated(["localhost", "*.example.com", ".example.com", "169.254/16", "::1"]))?.count, 5, "accepts usual bypass entries")
+for entry in ["-flag", "a;b", "a'b", "$(x)", "<local>", "http://a.example"] {
+    let isAccepted = (try? BypassList.validated([entry])) != nil
+    expect(isAccepted, false, "rejects bypass entry \(entry)")
+}
+
+expect(bothProtocols.terminalCommands(bypassEntries: ["localhost", "*.example.com"]), "export http_proxy=http://a.example:80\nexport https_proxy=http://b.example:8080\nexport no_proxy='localhost,.example.com'\n", "builds terminal commands")
+expect(httpOnly.terminalCommands(bypassEntries: []), "export http_proxy=http://a.example:80\n", "leaves out what is not used")
+expect(bothProtocols.scriptEnvironment["WIFI_PROXY_BYPASS"], nil, "does not pass an unchanged bypass list")
+
 let loopbackOnly = NWParameters.tcp
 loopbackOnly.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
 let fakeProxy = try NWListener(using: loopbackOnly)
@@ -92,7 +103,12 @@ fakeProxy.stateUpdateHandler = { state in
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             probe(port: port) { isReachable in
                 expect(isReachable, false, "does not reach a closed port")
-                exit(failureCount == 0 ? 0 : 1)
+                let closedProxy = ProxyEndpoint(isSelected: true, host: "127.0.0.1", port: port)
+                let failure = "failed. Could not connect through 127.0.0.1:\(port). The proxy may be unreachable or need a password."
+                ProxyTester().test(ProxySettings(http: closedProxy, https: closedProxy)) { results in
+                    expect(results.last, "HTTPS: \(failure)", "names the proxy that the test could not reach")
+                    exit(failureCount == 0 ? 0 : 1)
+                }
             }
         }
     }

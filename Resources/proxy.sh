@@ -48,6 +48,14 @@ show_status() {
   printf 'HTTPS: '; networksetup -getsecurewebproxy "$SERVICE" | enabled_address
 }
 
+apply_bypass_list() {
+  if [ -n "${WIFI_PROXY_BYPASS+configured}" ]; then
+    set -f
+    networksetup -setproxybypassdomains "$SERVICE" ${WIFI_PROXY_BYPASS:-Empty}
+    set +f
+  fi
+}
+
 require_host() {
   if [ "$2" = yes ] && [ -z "$3" ]; then
     echo "Set WIFI_PROXY_$1_HOST before turning the proxy on" >&2
@@ -73,6 +81,7 @@ case "$1" in
   on)
     require_host HTTP "$HTTP_SELECTED" "$HTTP_HOST"
     require_host HTTPS "$HTTPS_SELECTED" "$HTTPS_HOST"
+    apply_bypass_list
 
     if [ "$HTTP_SELECTED" = yes ]; then
       networksetup -setwebproxy "$SERVICE" "$HTTP_HOST" "$HTTP_PORT"
@@ -90,8 +99,12 @@ case "$1" in
     networksetup -setwebproxystate "$SERVICE" off
     networksetup -setsecurewebproxystate "$SERVICE" off
     ;;
+  bypass)
+    networksetup -getproxybypassdomains "$SERVICE" | awk 'NF == 1'
+    exit 0
+    ;;
   status) ;;
-  *) echo "usage: proxy.sh on|off|status|services" >&2; exit 1 ;;
+  *) echo "usage: proxy.sh on|off|status|services|bypass" >&2; exit 1 ;;
 esac
 
 show_status

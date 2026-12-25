@@ -39,8 +39,15 @@ reset
 check "missing host changes nothing" "$(grep -c '^-set' "$FAKE_STATE/calls")" 0
 (export WIFI_PROXY_SERVICE=Missing; proxy on > "$work/output"); check "unknown network fails" "$?" 8
 
+reset
+check "reads the system bypass list" "$(proxy bypass | one_line)" "*.local|169.254/16|"
+proxy on > "$work/output"; check "leaves the bypass list alone by default" "$(grep -c bypass "$FAKE_STATE/calls")" 1
+(export WIFI_PROXY_BYPASS='localhost *.example.com'; proxy on > "$work/output"); check "writes the bypass list" "$(proxy bypass | one_line)" "localhost|*.example.com|"
+(export WIFI_PROXY_BYPASS=''; proxy on > "$work/output"); check "clears the bypass list" "$(proxy bypass | one_line)" ""
+
 swiftc -swift-version 5 tests/main.swift Sources/ProxySettings.swift Sources/ProxyStatus.swift \
-  Sources/ProxyScript.swift Sources/AutomaticSwitch.swift Sources/ReachabilityMonitor.swift -o "$work/unit" || exit 1
+  Sources/ProxyScript.swift Sources/AutomaticSwitch.swift Sources/ReachabilityMonitor.swift \
+  Sources/BypassList.swift Sources/TerminalCommands.swift Sources/ProxyTester.swift -o "$work/unit" || exit 1
 "$work/unit" || failures=$((failures + 1))
 
 [ "$failures" = 0 ] && echo "all tests passed"

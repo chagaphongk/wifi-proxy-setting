@@ -12,11 +12,11 @@
 - [x] Turn the proxy on and off automatically: on when the proxy host can be reached, off when it cannot
 - [x] Turn the proxy off on the old network when "Automatic" moves to another one
 
-## Round 3
+## Round 3 (version 1.9)
 
-- [ ] Test button in Settings that tries the proxy before saving
-- [ ] Copy Terminal Commands: copy `export http_proxy=...` and `https_proxy=...`
-- [ ] Bypass list, for example `localhost` and internal domains
+- [x] Test button in Settings that tries the proxy before saving
+- [x] Copy Terminal Commands: copy `export http_proxy=...` and `https_proxy=...`
+- [x] Bypass list, for example `localhost` and internal domains
 
 ## Round 4
 
