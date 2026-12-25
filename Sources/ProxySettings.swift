@@ -25,6 +25,7 @@ struct ProxyEndpoint: Codable, Equatable {
     var port: Int
 
     var address: String { "\(host):\(port)" }
+    var selectedAddress: String? { isSelected ? address : nil }
 
     static func parse(protocolName: String, isSelected: Bool, hostText: String, portText: String) throws -> ProxyEndpoint {
         let host = hostText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,29 +44,31 @@ struct ProxyEndpoint: Codable, Equatable {
 }
 
 struct ProxySettings: Codable, Equatable {
+    var networkService: String?
     var http: ProxyEndpoint
     var https: ProxyEndpoint
 
-    static let exampleDefaults = ProxySettings(
-        http: ProxyEndpoint(isSelected: true, host: "proxy.example.com", port: 8080),
-        https: ProxyEndpoint(isSelected: true, host: "proxy.example.com", port: 8080)
+    static let unconfigured = ProxySettings(
+        networkService: nil,
+        http: ProxyEndpoint(isSelected: true, host: "", port: 8080),
+        https: ProxyEndpoint(isSelected: true, host: "", port: 8080)
     )
 
+    var isConfigured: Bool {
+        let selectedEndpoints = [http, https].filter(\.isSelected)
+        return !selectedEndpoints.isEmpty && selectedEndpoints.allSatisfy { !$0.host.isEmpty }
+    }
+
     var summary: String {
-        var selectedAddresses: [String] = []
-        if http.isSelected {
-            selectedAddresses.append("HTTP \(http.address)")
-        }
-
-        if https.isSelected {
-            selectedAddresses.append("HTTPS \(https.address)")
-        }
-
-        return selectedAddresses.joined(separator: ", ")
+        [
+            http.selectedAddress.map { "HTTP \($0)" },
+            https.selectedAddress.map { "HTTPS \($0)" },
+        ].compactMap { $0 }.joined(separator: ", ")
     }
 
     var scriptEnvironment: [String: String] {
         [
+            "WIFI_PROXY_SERVICE": networkService ?? "",
             "WIFI_PROXY_HTTP_SELECTED": http.isSelected ? "yes" : "no",
             "WIFI_PROXY_HTTP_HOST": http.host,
             "WIFI_PROXY_HTTP_PORT": String(http.port),
@@ -73,12 +76,6 @@ struct ProxySettings: Codable, Equatable {
             "WIFI_PROXY_HTTPS_HOST": https.host,
             "WIFI_PROXY_HTTPS_PORT": String(https.port),
         ]
-    }
-
-    func isActive(inStatus status: String) -> Bool {
-        let isHttpReady = !http.isSelected || status.contains("HTTP : Yes")
-        let isHttpsReady = !https.isSelected || status.contains("HTTPS: Yes")
-        return isHttpReady && isHttpsReady
     }
 }
 
@@ -90,7 +87,7 @@ enum ProxySettingsStore {
             let savedData = UserDefaults.standard.data(forKey: settingsKey),
             let savedSettings = try? JSONDecoder().decode(ProxySettings.self, from: savedData)
         else {
-            return .exampleDefaults
+            return .unconfigured
         }
 
         return savedSettings

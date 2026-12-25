@@ -10,7 +10,7 @@ final class EndpointRow: NSObject {
     var isSelected: Bool { selectionCheckbox.state == .on }
     var views: [NSView] { [selectionCheckbox, hostField, portField] }
 
-    init(protocolName: String, endpoint: ProxyEndpoint, defaultEndpoint: ProxyEndpoint) {
+    init(protocolName: String, endpoint: ProxyEndpoint) {
         self.protocolName = protocolName
         savedEndpoint = endpoint
         selectionCheckbox = NSButton(checkboxWithTitle: protocolName, target: nil, action: nil)
@@ -20,11 +20,11 @@ final class EndpointRow: NSObject {
         selectionCheckbox.target = self
         selectionCheckbox.action = #selector(updateFieldAvailability)
         hostField.stringValue = endpoint.host
-        hostField.placeholderString = defaultEndpoint.host
+        hostField.placeholderString = "proxy.example.com"
         hostField.setAccessibilityLabel("\(protocolName) host")
         hostField.widthAnchor.constraint(equalToConstant: 220).isActive = true
         portField.stringValue = String(endpoint.port)
-        portField.placeholderString = String(defaultEndpoint.port)
+        portField.placeholderString = "8080"
         portField.setAccessibilityLabel("\(protocolName) port")
         portField.widthAnchor.constraint(equalToConstant: 70).isActive = true
         updateFieldAvailability()
@@ -49,15 +49,49 @@ final class EndpointRow: NSObject {
     }
 }
 
+final class NetworkServicePicker {
+    private let automaticTitle = "Automatic"
+    let popUpButton = NSPopUpButton()
+
+    var selectedService: String? {
+        let isAutomatic = popUpButton.indexOfSelectedItem == 0
+        return isAutomatic ? nil : popUpButton.titleOfSelectedItem
+    }
+
+    init(availableServices: [String], selectedService: String?) {
+        popUpButton.setAccessibilityLabel("Network")
+        popUpButton.addItem(withTitle: automaticTitle)
+        popUpButton.menu?.addItem(.separator())
+        popUpButton.addItems(withTitles: availableServices)
+
+        guard let selectedService = selectedService else {
+            return
+        }
+
+        if !availableServices.contains(selectedService) {
+            popUpButton.addItem(withTitle: selectedService)
+        }
+
+        popUpButton.selectItem(withTitle: selectedService)
+    }
+}
+
 final class SettingsWindowController: NSWindowController {
+    private let networkServicePicker: NetworkServicePicker
     private let httpRow: EndpointRow
     private let httpsRow: EndpointRow
+    private let loginCheckbox = NSButton(checkboxWithTitle: "Open at login", target: nil, action: nil)
     private let onSave: (ProxySettings) -> Void
 
-    init(settings: ProxySettings, onSave: @escaping (ProxySettings) -> Void) {
-        let defaults = ProxySettings.exampleDefaults
-        httpRow = EndpointRow(protocolName: "HTTP", endpoint: settings.http, defaultEndpoint: defaults.http)
-        httpsRow = EndpointRow(protocolName: "HTTPS", endpoint: settings.https, defaultEndpoint: defaults.https)
+    init(settings: ProxySettings, availableServices: [String], onSave: @escaping (ProxySettings) -> Void) {
+        networkServicePicker = NetworkServicePicker(
+            availableServices: availableServices,
+            selectedService: settings.networkService
+        )
+        httpRow = EndpointRow(protocolName: "HTTP", endpoint: settings.http)
+        httpsRow = EndpointRow(protocolName: "HTTPS", endpoint: settings.https)
+        loginCheckbox.state = LoginItem.isEnabled ? .on : .off
+        loginCheckbox.isEnabled = LoginItem.isSupported
         self.onSave = onSave
         let settingsWindow = NSWindow(
             contentRect: .zero,
@@ -81,6 +115,7 @@ final class SettingsWindowController: NSWindowController {
     }
 
     private func makeContentView() -> NSView {
+        let networkRow = NSStackView(views: [NSTextField(labelWithString: "Network"), networkServicePicker.popUpButton])
         let endpointGrid = NSGridView(views: [
             [NSTextField(labelWithString: "Use for"), NSTextField(labelWithString: "Host"), NSTextField(labelWithString: "Port")],
             httpRow.views,
@@ -97,17 +132,22 @@ final class SettingsWindowController: NSWindowController {
         let buttonRow = NSStackView(views: [cancelButton, saveButton])
 
         let contentView = NSView()
-        for section in [endpointGrid, buttonRow] {
+        for section in [networkRow, endpointGrid, loginCheckbox, buttonRow] {
             section.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(section)
         }
 
         let margin: CGFloat = 20
         NSLayoutConstraint.activate([
-            endpointGrid.topAnchor.constraint(equalTo: contentView.topAnchor, constant: margin),
+            networkRow.topAnchor.constraint(equalTo: contentView.topAnchor, constant: margin),
+            networkRow.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
+            networkRow.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -margin),
+            endpointGrid.topAnchor.constraint(equalTo: networkRow.bottomAnchor, constant: margin),
             endpointGrid.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
             endpointGrid.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin),
-            buttonRow.topAnchor.constraint(equalTo: endpointGrid.bottomAnchor, constant: margin),
+            loginCheckbox.topAnchor.constraint(equalTo: endpointGrid.bottomAnchor, constant: margin),
+            loginCheckbox.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: margin),
+            buttonRow.topAnchor.constraint(equalTo: loginCheckbox.bottomAnchor, constant: margin),
             buttonRow.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -margin),
             buttonRow.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -margin),
         ])
@@ -124,23 +164,28 @@ final class SettingsWindowController: NSWindowController {
                 throw ProxySettingsError.noProtocolSelected
             }
 
-            let settings = ProxySettings(http: try httpRow.endpoint(), https: try httpsRow.endpoint())
+            let settings = ProxySettings(
+                networkService: networkServicePicker.selectedService,
+                http: try httpRow.endpoint(),
+                https: try httpsRow.endpoint()
+            )
+            try LoginItem.setEnabled(loginCheckbox.state == .on)
             try ProxySettingsStore.save(settings)
             close()
             onSave(settings)
         } catch {
-            showInvalidInput(error)
+            showSaveFailure(error)
         }
     }
 
-    private func showInvalidInput(_ error: Error) {
+    private func showSaveFailure(_ error: Error) {
         guard let window = window else {
             return
         }
 
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Check the proxy settings"
+        alert.messageText = "Could not save the settings"
         alert.informativeText = error.localizedDescription
         alert.beginSheetModal(for: window)
     }

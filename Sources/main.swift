@@ -1,47 +1,12 @@
 import AppKit
 
-enum ProxyCommand: String {
-    case on
-    case off
-    case status
-}
-
-struct ProxyCommandResult {
-    let output: String
-    let succeeded: Bool
-}
-
-func runProxyScript(_ command: ProxyCommand, settings: ProxySettings) -> ProxyCommandResult {
-    guard let scriptPath = Bundle.main.path(forResource: "proxy", ofType: "sh") else {
-        return ProxyCommandResult(output: "proxy.sh is missing from the app bundle", succeeded: false)
-    }
-
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [scriptPath, command.rawValue]
-    process.environment = ProcessInfo.processInfo.environment.merging(settings.scriptEnvironment) { _, configured in configured }
-    let outputPipe = Pipe()
-    process.standardOutput = outputPipe
-    process.standardError = outputPipe
-
-    do {
-        try process.run()
-    } catch {
-        return ProxyCommandResult(output: error.localizedDescription, succeeded: false)
-    }
-
-    let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    let output = String(decoding: outputData, as: UTF8.self)
-    return ProxyCommandResult(output: output, succeeded: process.terminationStatus == 0)
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let refreshIntervalInSeconds: TimeInterval = 5
     private let wifiSettingsURL = URL(string: "x-apple.systempreferences:com.apple.wifi-settings-extension")!
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggleProxy), keyEquivalent: "")
-    private var isProxyOn = false
+    private let networkItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private var proxyState = ProxyState.off
     private var settings = ProxySettingsStore.load()
     private var settingsWindowController: SettingsWindowController?
 
@@ -49,10 +14,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = makeMainMenuWithTextEditing()
         toggleItem.target = self
         showIcon("power", on: toggleItem)
+        showIcon("cable.connector", on: networkItem)
         let wifiSettingsItem = makeMenuItem(title: "Wi-Fi Settings", symbolName: "wifi", action: #selector(openWifiSettings))
         let settingsItem = makeMenuItem(title: "Settings", symbolName: "gearshape", action: #selector(openSettings), keyEquivalent: ",")
         let quitItem = makeMenuItem(title: "Quit wifi-proxy-setting", symbolName: "xmark.circle", action: #selector(quit), keyEquivalent: "q")
         let menu = NSMenu()
+        menu.addItem(networkItem)
         menu.addItem(toggleItem)
         menu.addItem(wifiSettingsItem)
         menu.addItem(settingsItem)
@@ -90,19 +57,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func refresh() {
-        let status = runProxyScript(.status, settings: settings).output
-        isProxyOn = settings.isActive(inStatus: status)
+        let status = ProxyStatus(scriptOutput: runProxyScript(.status, settings: settings).output)
+        proxyState = status.state(for: settings)
+        networkItem.title = "Network: \(status.networkService)"
 
-        statusItem.button?.image = NSImage(
-            systemSymbolName: isProxyOn ? "network" : "network.slash",
-            accessibilityDescription: isProxyOn ? "Proxy on" : "Proxy off"
-        )
-        statusItem.button?.toolTip = isProxyOn ? "wifi-proxy-setting: ON (\(settings.summary))" : "wifi-proxy-setting: OFF"
-        toggleItem.title = isProxyOn ? "Turn Proxy Off" : "Turn Proxy On"
+        switch proxyState {
+        case .off:
+            show(symbolName: "network.slash", description: "Proxy off", toolTip: "OFF", toggleTitle: "Turn Proxy On")
+
+        case .on:
+            show(symbolName: "network", description: "Proxy on", toolTip: "ON (\(settings.summary))", toggleTitle: "Turn Proxy Off")
+
+        case .differentProxy(let addresses):
+            show(
+                symbolName: "exclamationmark.triangle",
+                description: "Different proxy on",
+                toolTip: "a different proxy is on (\(addresses))",
+                toggleTitle: "Turn Proxy On"
+            )
+        }
+    }
+
+    private func show(symbolName: String, description: String, toolTip: String, toggleTitle: String) {
+        statusItem.button?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
+        statusItem.button?.toolTip = "wifi-proxy-setting: \(toolTip)"
+        toggleItem.title = toggleTitle
     }
 
     @objc private func toggleProxy() {
-        changeProxy(isProxyOn ? .off : .on)
+        if proxyState == .on {
+            changeProxy(.off)
+            return
+        }
+
+        if !settings.isConfigured {
+            openSettings()
+            return
+        }
+
+        changeProxy(.on)
     }
 
     private func changeProxy(_ command: ProxyCommand) {
@@ -117,7 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() {
         let isSettingsWindowOpen = settingsWindowController?.window?.isVisible ?? false
         if !isSettingsWindowOpen {
-            settingsWindowController = SettingsWindowController(settings: settings) { [weak self] savedSettings in
+            settingsWindowController = SettingsWindowController(
+                settings: settings,
+                availableServices: availableNetworkServices()
+            ) { [weak self] savedSettings in
                 self?.use(savedSettings)
             }
         }
@@ -129,14 +125,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func use(_ savedSettings: ProxySettings) {
         refresh()
-        let wasProxyOn = isProxyOn
+        let previousSettings = settings
+        let wasProxyOn = proxyState == .on
         settings = savedSettings
 
-        if wasProxyOn {
-            changeProxy(.on)
-        } else {
+        guard wasProxyOn else {
             refresh()
+            return
         }
+
+        let didNetworkChange = previousSettings.networkService != savedSettings.networkService
+        if didNetworkChange {
+            let result = runProxyScript(.off, settings: previousSettings)
+            if !result.succeeded {
+                showFailure(result.output)
+            }
+        }
+
+        changeProxy(.on)
+    }
+
+    private func availableNetworkServices() -> [String] {
+        let result = runProxyScript(.services, settings: settings)
+        guard result.succeeded else {
+            return []
+        }
+
+        return result.output.split(separator: "\n").map(String.init)
     }
 
     private func makeMainMenuWithTextEditing() -> NSMenu {

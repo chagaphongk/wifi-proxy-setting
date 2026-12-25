@@ -1,0 +1,44 @@
+#!/bin/sh
+echo "$*" >> "$FAKE_STATE/calls"
+file="$FAKE_STATE/$(printf '%s' "$2" | tr '/ ' '__')"
+
+print_proxy() {
+  if [ -s "$1" ]; then
+    read -r host port < "$1"
+    printf 'Enabled: Yes\nServer: %s\nPort: %s\nAuthenticated Proxy Enabled: 0\n' "$host" "$port"
+  else
+    printf 'Enabled: No\nServer: old.example\nPort: 1\nAuthenticated Proxy Enabled: 0\n'
+  fi
+}
+
+if [ "$1" = -listnetworkserviceorder ]; then
+  cat <<'LIST'
+An asterisk (*) denotes that a network service is disabled.
+(1) USB 10/100 LAN
+(Hardware Port: USB 10/100 LAN, Device: en7)
+
+(*) Old Adapter
+(Hardware Port: Old Adapter, Device: en9)
+
+(2) Wi-Fi
+(Hardware Port: Wi-Fi, Device: en0)
+
+(3) Office VPN
+(Hardware Port: com.example.vpn, Device: )
+LIST
+  exit 0
+fi
+
+if [ "$2" = Missing ] || { [ -e "$FAKE_STATE/deny" ] && [ "${1#-set}" != "$1" ]; }; then
+  echo "** Error: Unable to find item in network database."
+  exit 8
+fi
+
+case "$1" in
+  -getwebproxy) print_proxy "$file.http" ;;
+  -getsecurewebproxy) print_proxy "$file.https" ;;
+  -setwebproxy) echo "$3 $4" > "$file.http" ;;
+  -setsecurewebproxy) echo "$3 $4" > "$file.https" ;;
+  -setwebproxystate) : > "$file.http" ;;
+  -setsecurewebproxystate) : > "$file.https" ;;
+esac

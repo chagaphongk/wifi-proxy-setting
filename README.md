@@ -3,10 +3,23 @@
 A macOS menu bar app that turns the web proxy on and off for the active network service.
 
 - `Sources/main.swift`: menu bar icon and menu
+- `Sources/ProxyScript.swift`: runs `proxy.sh`
+- `Sources/ProxyStatus.swift`: reads the script output and decides whether the proxy is off, on, or a different one
+- `Sources/LoginItem.swift`: the "Open at login" option (macOS 13 and later)
 - `Sources/SettingsWindowController.swift`: the Settings window
-- `Sources/ProxySettings.swift`: host, port and protocol choice, input checks and saving. The example defaults (`proxy.example.com:8080`) are set here. Enter your own proxy in Settings before you turn it on.
-- `Resources/proxy.sh`: reads and changes the proxy with `networksetup`. The app passes the saved settings in `WIFI_PROXY_*` variables. Without them the script uses the same defaults.
+- `Sources/ProxySettings.swift`: network, host, port and protocol choice, input checks and saving. There is no default host: the first "Turn Proxy On" opens Settings.
+- `Resources/proxy.sh`: reads and changes the proxy with `networksetup`. The app passes the saved settings in `WIFI_PROXY_*` variables. With no network chosen, it uses the default route, then the first connected network, then Wi-Fi.
 - `build.sh`: builds an Apple silicon (arm64) app into `build/wifi-proxy-setting.app`
+
+## Test
+
+```sh
+tests/run.sh
+```
+
+The tests use fake `networksetup`, `route` and `ipconfig` commands, so they never change the real proxy.
+
+Planned work is in `ROADMAP.md`.
 
 ## Build and install
 

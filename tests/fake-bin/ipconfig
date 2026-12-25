@@ -1,0 +1,5 @@
+#!/bin/sh
+case " $FAKE_CONNECTED_DEVICES " in
+  *" $2 "*) echo 192.0.2.1 ;;
+  *) exit 1 ;;
+esac
